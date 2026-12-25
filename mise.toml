@@ -1,2 +1,67 @@
+# `mise install` sets up the toolchain, `mise tasks` lists what can be run.
+#
+# Besides these, building needs Perl (OpenSSL for SQLCipher) and, on Linux, the
+# libraries listed under "Develop" in the readme.
+
 [tools]
-rust = "stable"
+rust = { version = "1.100.1", components = "rustfmt,clippy" }
+
+[tasks.dev]
+description = "Build and run a debug build with verbose logging"
+env = { MOCLI_LOG = "mocli=debug" }
+run = "cargo run"
+
+[tasks.build]
+description = "Release build"
+run = "cargo build --release --locked"
+
+[tasks.test]
+description = "Run the tests"
+run = "cargo test --locked"
+
+[tasks.fmt]
+description = "Format the code"
+run = "cargo fmt --all"
+
+[tasks.lint]
+description = "Check formatting and run Clippy"
+run = [
+  "cargo fmt --all -- --check",
+  "cargo clippy --all-targets --locked -- -D warnings",
+]
+
+[tasks.check]
+description = "Everything CI checks"
+depends = ["lint"]
+run = "cargo test --locked"
+
+[tasks.package]
+description = "Release archive in dist/ (tarball on Linux, portable zip on Windows)"
+run = "sh scripts/package-linux.sh"
+run_windows = "pwsh scripts/package.ps1 -SkipInstaller"
+
+[tasks.install]
+description = "Linux: build and install for the current user"
+depends = ["build"]
+run = "sh packaging/linux/install.sh"
+run_windows = "echo \"On Windows, use the installer: pwsh scripts/package.ps1\""
+
+[tasks.uninstall]
+description = "Linux: remove what install added"
+run = "sh packaging/linux/install.sh --remove"
+run_windows = "echo \"On Windows, uninstall from Settings > Apps\""
+
+[tasks.e2e]
+description = "Windows: end-to-end checks that drive the real app"
+depends = ["build-debug"]
+run = "echo \"The end-to-end checks only run on Windows\""
+run_windows = [
+  "pwsh -STA -File scripts/e2e-popup.ps1",
+  "pwsh -STA -File scripts/e2e-capture.ps1",
+  "pwsh -STA -File scripts/e2e-placement.ps1",
+]
+
+[tasks.build-debug]
+description = "Debug build"
+hide = true
+run = "cargo build --locked"
