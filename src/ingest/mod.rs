@@ -24,7 +24,7 @@ use crate::{
     store::{Format, Image, Kind, NewEntry, SharedStore},
 };
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 pub use self::picture::decode;
 
 /// Any clipboard picture as PNG data.
@@ -485,7 +485,7 @@ mod tests {
             files: paths.iter().map(PathBuf::from).collect(),
             ..Snapshot::default()
         };
-        let one = run(files(&[r"C:\dir\report.pdf"])).unwrap();
+        let one = run(files(&["/dir/report.pdf"])).unwrap();
         assert_eq!((one.kind, one.title.as_str()), (Kind::Files, "report.pdf"));
         let two = run(files(&["a", "b"])).unwrap();
         assert_eq!(two.title, "2 files");

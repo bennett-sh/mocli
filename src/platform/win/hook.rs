@@ -33,9 +33,12 @@ use windows::Win32::{
     },
 };
 
-use super::{
+use crate::platform::{
     Event,
     hotkey::{Hotkey, Mods},
+};
+
+use super::{
     input::{self, OWN_INPUT},
     keyboard::{self, KeyFilter, Verdict},
 };

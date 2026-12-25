@@ -14,12 +14,18 @@ mod ui;
 mod update;
 
 fn main() -> anyhow::Result<()> {
-    let _log_guard = logging::init()?;
-
+    // Before logging, so a `mocli toggle` leaves the log to the running app.
     let Some(_instance) = platform::single_instance::acquire()? else {
-        tracing::info!("another instance is already running, exiting");
         return Ok(());
     };
+    let _log_guard = logging::init()?;
+    #[cfg(target_os = "linux")]
+    {
+        paths::keep_private()?;
+        if let Err(error) = platform::desktop::install_entry() {
+            tracing::warn!(error = format!("{error:#}"), "no desktop entry");
+        }
+    }
 
     let config = config::SharedConfig::load(paths::config_file()?);
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "starting");

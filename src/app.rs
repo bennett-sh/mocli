@@ -1,3 +1,5 @@
+mod host;
+
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -7,7 +9,7 @@ use std::{
 
 use anyhow::{Context as _, Result};
 use async_channel::{Receiver, Sender};
-use gpui_kit::component::{Root, Theme, ThemeMode};
+use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::*;
 
 use crate::{
@@ -18,17 +20,14 @@ use crate::{
         clipboard_write::{self, Content},
         cursor, dialog, foreground, hook, input, installer, shell, source_app,
         tray::{self, Tray},
-        window::PopupWindow,
     },
     reuse,
     store::{self, Blob, SharedStore, Store, vault},
-    ui::{
-        assets::Assets,
-        popup::{self, Popup},
-        settings::SettingsWindow,
-    },
+    ui::{assets::Assets, popup, settings::SettingsWindow},
     update,
 };
+
+use self::host::Host;
 
 /// How much of the popover color covers the acrylic in the popup.
 const POPOVER_OPACITY: f32 = 0.55;
@@ -107,12 +106,17 @@ fn open_history(directory: &Path, encrypt: Option<bool>) -> Result<Store> {
         return Err(error);
     }
     tracing::error!(error = format!("{error:#}"), "the history is locked");
-    let start_over = dialog::confirm(
-        "mocli cannot unlock its history. This happens after moving it to another PC \
-         or Windows account, or after the TPM chip was cleared.\n\n\
+    let cause = if cfg!(windows) {
+        "This happens after moving it to another PC or Windows account, or after the TPM \
+         chip was cleared."
+    } else {
+        "This happens when the keyring is locked, was reset, or belongs to another account."
+    };
+    let start_over = dialog::confirm(&format!(
+        "mocli cannot unlock its history. {cause}\n\n\
          Start a new, empty history? The old one is kept in a folder beside it.\n\n\
-         Choose No to quit and change nothing.",
-    );
+         Choose No to quit and change nothing."
+    ));
     if !start_over {
         return Err(error);
     }
@@ -121,7 +125,8 @@ fn open_history(directory: &Path, encrypt: Option<bool>) -> Result<Store> {
 }
 
 fn takes_focus(config: &Config) -> bool {
-    config.general.focus_mode == FocusMode::Activate
+    // Wayland has no way to hand a popup keys meant for another app.
+    cfg!(target_os = "linux") || config.general.focus_mode == FocusMode::Activate
 }
 
 /// Loads the theme. With `acrylic`, dropdowns and panels let the window's
@@ -151,9 +156,7 @@ fn window_background(backdrop: Backdrop) -> WindowBackgroundAppearance {
 ///
 /// Its window calls happen between `update`s, while `App` is not borrowed.
 struct Controller {
-    window: AnyWindowHandle,
-    view: Entity<Popup>,
-    popup: PopupWindow,
+    popup: Host,
     store: SharedStore,
     config: SharedConfig,
     /// The settings in effect, to see what a change touches.
@@ -180,10 +183,7 @@ impl Controller {
         ingest::prune(&self.store, &self.applied.history);
         // Also picks up a system theme that changed since the last time.
         self.load_theme(self.applied.appearance.backdrop == Backdrop::Acrylic, cx);
-        self.with_view(cx, |view, window, cx| view.reset(window, cx))?;
-        let (width, height) = self.applied.appearance.size.dimensions();
-        let rect = self.popup.show(anchor, width, height)?;
-        hook::set_popup_rect(Some(rect));
+        self.popup.show(&self.applied, anchor, cx)?;
         self.visible = true;
         tracing::info!("popup shown");
         Ok(())
@@ -196,12 +196,12 @@ impl Controller {
     }
 
     /// With `restore`, a popup that holds focus gives it back to the app.
-    fn hide(&mut self, restore: bool) -> Result<()> {
+    fn hide(&mut self, restore: bool, cx: &mut AsyncApp) -> Result<()> {
         hook::close();
         hook::set_popup_rect(None);
         if std::mem::take(&mut self.visible) {
             tracing::info!("popup hidden");
-            self.popup.hide(restore.then(hook::target))?;
+            self.popup.hide(restore, cx)?;
         }
         Ok(())
     }
@@ -230,11 +230,13 @@ impl Controller {
     ) -> Result<()> {
         let target = hook::target();
         let previous = (paste && self.applied.general.restore_clipboard_after_paste)
-            .then(|| clipboard::current(self.popup.handle()))
+            .then(|| clipboard::current(self.popup.owner()))
             .flatten()
             .and_then(reuse::restored);
-        self.hide(true)?;
-        clipboard_write::write(self.popup.handle(), &content)?;
+        self.hide(true, cx)?;
+        #[cfg(target_os = "linux")]
+        let textual = matches!(content, Content::Text { .. });
+        clipboard_write::write(self.popup.owner(), &content)?;
         if let Some(id) = id {
             self.store.lock().mark_used(
                 id,
@@ -255,11 +257,26 @@ impl Controller {
         let keys = source_app::executable_of(target)
             .map(|exe| self.applied.paste.keys_for(&exe))
             .unwrap_or_default();
+        #[cfg(windows)]
         input::paste(keys)?;
+        // Without knowing the app, Shift+Insert pastes text in terminals too,
+        // where Ctrl+V types a control character.
+        #[cfg(target_os = "linux")]
+        {
+            let keys = if textual && keys == Default::default() {
+                "Shift+Insert".parse().map_err(anyhow::Error::msg)?
+            } else {
+                keys
+            };
+            // Waits for the portal, so off the UI thread.
+            cx.background_executor()
+                .spawn(async move { input::paste(keys) })
+                .await?;
+        }
 
         if let Some(previous) = previous {
             cx.background_executor().timer(RESTORE_DELAY).await;
-            clipboard_write::write(self.popup.handle(), &previous)?;
+            clipboard_write::write(self.popup.owner(), &previous)?;
         }
         Ok(())
     }
@@ -275,7 +292,7 @@ impl Controller {
         if takes_focus(&config) != takes_focus(&before)
             || config.appearance.size != before.appearance.size
         {
-            self.hide(true)?;
+            self.hide(true, cx)?;
             self.popup.set_takes_focus(takes_focus(&config))?;
         }
         if config.appearance.theme != before.appearance.theme
@@ -285,7 +302,7 @@ impl Controller {
             self.load_theme(acrylic, cx);
         }
         let visible = self.visible;
-        self.with_view(cx, |view, window, cx| {
+        self.popup.with_view(cx, |view, window, cx| {
             window.set_background_appearance(window_background(config.appearance.backdrop));
             view.apply(&config, cx);
             if visible {
@@ -305,10 +322,10 @@ impl Controller {
 
     /// Asks where to save a copy of a stored image.
     fn save_image(&mut self, source: Blob, cx: &mut AsyncApp) -> Result<()> {
-        self.hide(false)?;
+        self.hide(false, cx)?;
         // Read now: the entry may be pruned while the dialog is open.
         let image = source.read()?;
-        let downloads = env::var_os("USERPROFILE")
+        let downloads = env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
             .map(|home| PathBuf::from(home).join("Downloads"))
             .context("no home directory")?;
         let chosen = cx.update(|cx| cx.prompt_for_new_path(&downloads, Some("image.png")));
@@ -325,27 +342,13 @@ impl Controller {
         Ok(())
     }
 
-    fn with_view(
-        &self,
-        cx: &mut AsyncApp,
-        update: impl FnOnce(&mut Popup, &mut Window, &mut Context<Popup>),
-    ) -> Result<()> {
-        self.window.update(cx, |_, window, cx| {
-            self.view.update(cx, |view, cx| update(view, window, cx));
-        })
-    }
-
     /// Returns whether the app should keep running.
     async fn handle(&mut self, event: Event, cx: &mut AsyncApp) -> Result<bool> {
         match event {
             Event::Show => self.show(cx)?,
-            Event::Hide => self.hide(true)?,
-            Event::Dismiss => self.hide(false)?,
-            Event::Key(keystroke) if self.visible => {
-                self.window.update(cx, |_, window, cx| {
-                    window.dispatch_keystroke(keystroke, cx);
-                })?;
-            }
+            Event::Hide => self.hide(true, cx)?,
+            Event::Dismiss => self.hide(false, cx)?,
+            Event::Key(keystroke) if self.visible => self.popup.keystroke(keystroke, cx)?,
             Event::Activate { id, how } if self.visible => self.activate(id, how, cx).await?,
             Event::UseText { text, paste } if self.visible => {
                 let content = Content::Text {
@@ -356,7 +359,8 @@ impl Controller {
                 self.deliver(content, paste, None, cx).await?;
             }
             Event::HistoryChanged if self.visible => {
-                self.with_view(cx, |view, window, cx| view.refresh(true, window, cx))?;
+                self.popup
+                    .with_view(cx, |view, window, cx| view.refresh(true, window, cx))?;
             }
             // The popup closed before these arrived, or reloads when shown.
             Event::Key(_)
@@ -364,18 +368,18 @@ impl Controller {
             | Event::UseText { .. }
             | Event::HistoryChanged => {}
             Event::Open(target) => {
-                self.hide(false)?;
+                self.hide(false, cx)?;
                 cx.update(|cx| match target {
                     OpenTarget::Address(address) => cx.open_url(&address),
                     OpenTarget::File(path) => cx.open_with_system(&path),
                 });
             }
             Event::Reveal(path) => {
-                self.hide(false)?;
+                self.hide(false, cx)?;
                 cx.update(|cx| cx.reveal_path(&path));
             }
             Event::OpenStored(blob) => {
-                self.hide(false)?;
+                self.hide(false, cx)?;
                 // Other programs cannot read the stored file if it is encrypted.
                 let folder = paths::data_dir()?.join(store::OPENED);
                 fs::create_dir_all(&folder)?;
@@ -397,7 +401,7 @@ impl Controller {
             })?,
             Event::ConfigChanged => self.apply_config(cx)?,
             Event::OpenSettings => {
-                self.hide(false)?;
+                self.hide(false, cx)?;
                 self.settings.open(cx)?;
             }
             Event::OpenConfig => shell::edit_text_file(self.config.path())?,
@@ -432,13 +436,8 @@ fn start(
     let tray = tray::create(events.clone()).context("failed to create the tray icon")?;
     tray.set_paused(applied.privacy.private_mode);
     let settings = SettingsWindow::new(config.clone(), store.clone(), events.clone(), cx);
-    let (window, view) = open_popup(&applied, store.clone(), events, cx)?;
-    let popup = window.update(cx, |_, window, _| {
-        PopupWindow::of(window, takes_focus(&applied))
-    })??;
+    let popup = Host::new(&applied, takes_focus(&applied), store.clone(), events, cx)?;
     let mut controller = Controller {
-        window,
-        view,
         popup,
         store,
         config,
@@ -475,41 +474,4 @@ fn start(
     .detach();
 
     Ok(())
-}
-
-/// Creates the popup hidden; it is reused every time it opens.
-fn open_popup(
-    config: &Config,
-    store: SharedStore,
-    events: Sender<Event>,
-    cx: &mut App,
-) -> Result<(AnyWindowHandle, Entity<Popup>)> {
-    let (width, height) = config.appearance.size.dimensions();
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::centered(
-            None,
-            size(px(width), px(height)),
-            cx,
-        )),
-        titlebar: None,
-        focus: false,
-        show: false,
-        kind: WindowKind::PopUp,
-        is_movable: false,
-        is_resizable: false,
-        is_minimizable: false,
-        // GPUI sees the popup as active, but never throttle it either way.
-        inactive_frame_interval: None,
-        window_background: window_background(config.appearance.backdrop),
-        ..Default::default()
-    };
-
-    let mut view = None;
-    let window = cx.open_window(options, |window, cx| {
-        let popup = cx.new(|cx| Popup::new(store, config, events, window, cx));
-        view = Some(popup.clone());
-        // The popup paints its own translucent background over the backdrop.
-        cx.new(|cx| Root::new(popup, window, cx).bg(transparent_black()))
-    })?;
-    Ok((window.into(), view.context("the popup view was not built")?))
 }

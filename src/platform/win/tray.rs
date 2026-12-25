@@ -7,7 +7,7 @@ use tray_icon::{
     menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem},
 };
 
-use super::{Event, OpenTarget};
+use crate::platform::{Event, OpenTarget};
 use crate::update;
 
 const SHOW: &str = "show";

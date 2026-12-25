@@ -122,7 +122,15 @@ fn entry_items(selected: &Selected, primary: PrimaryAction) -> Vec<Item> {
         Kind::Email => items.push(item("Write an email", IconName::Mail, OpenEntry)),
         Kind::Files => {
             items.push(item("Open", IconName::ExternalLink, OpenEntry));
-            items.push(item("Show in Explorer", IconName::FolderOpen, RevealEntry));
+            items.push(item(
+                if cfg!(windows) {
+                    "Show in Explorer"
+                } else {
+                    "Show in File Manager"
+                },
+                IconName::FolderOpen,
+                RevealEntry,
+            ));
             items.push(item("Copy path", IconName::Route, CopyPath));
         }
         Kind::Image => {

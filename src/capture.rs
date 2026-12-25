@@ -18,6 +18,7 @@ pub struct Snapshot {
 #[derive(Clone, Debug)]
 pub enum RawImage {
     Png(Vec<u8>),
+    #[cfg_attr(not(windows), allow(dead_code))]
     /// A `CF_DIB` or `CF_DIBV5` block: a bitmap without its file header.
     Dib(Vec<u8>),
 }

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=mocli
+Comment=Clipboard history
+Exec=mocli
+Icon=io.github.bennett_sh.mocli
+Terminal=false
+Categories=Utility;
+StartupNotify=false

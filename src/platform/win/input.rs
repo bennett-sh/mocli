@@ -7,10 +7,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VIRTUAL_KEY,
 };
 
-use super::{
-    hotkey::{PasteKeys, VK_INSERT},
-    keyboard::VK_DUMMY,
-};
+use super::keyboard::VK_DUMMY;
+use crate::platform::hotkey::{PasteKeys, VK_INSERT};
 
 /// Marks input we inject ourselves so the keyboard hook lets it through.
 pub const OWN_INPUT: usize = 0x6D6F_636C; // "mocl"

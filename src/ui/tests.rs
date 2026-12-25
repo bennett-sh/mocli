@@ -41,7 +41,12 @@ pub fn of_kind(kind: Kind, content: &str, at: i64) -> NewEntry {
 
 /// One entry of every kind, oldest first.
 fn samples() -> Vec<NewEntry> {
-    let windows = std::env::var("SystemRoot").unwrap();
+    // A real program, for the facts read from disk.
+    let program = if cfg!(windows) {
+        format!(r"{}\explorer.exe", std::env::var("SystemRoot").unwrap())
+    } else {
+        "/bin/sh".to_owned()
+    };
     let mut picture = of_kind(Kind::Image, "Image (6×4)", 7);
     picture.text = None;
     picture.image = Some(Image {
@@ -62,7 +67,7 @@ fn samples() -> Vec<NewEntry> {
         of_kind(Kind::Email, "someone@example.com", 5),
         of_kind(Kind::Color, "#ff7a1a", 6),
         picture,
-        of_kind(Kind::Files, &format!(r"{windows}\explorer.exe"), 8),
+        of_kind(Kind::Files, &program, 8),
         of_kind(Kind::Files, r"C:\does\not\exist.txt", 9),
         of_kind(Kind::Files, "C:\\a\\one.txt\nC:\\a\\two.txt", 10),
     ]
