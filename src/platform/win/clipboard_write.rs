@@ -17,18 +17,7 @@ use windows::{
 };
 
 use super::clipboard::{Clipboard, SELF_MARKER};
-
-pub enum Content {
-    Text {
-        text: String,
-        html: Option<Vec<u8>>,
-        rtf: Option<Vec<u8>>,
-    },
-    Image {
-        png: Vec<u8>,
-    },
-    Files(Vec<PathBuf>),
-}
+pub use crate::platform::Content;
 
 /// Replaces the clipboard. `owner` must be a window of the calling thread.
 pub fn write(owner: HWND, content: &Content) -> Result<()> {

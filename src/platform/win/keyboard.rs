@@ -7,7 +7,7 @@ use windows::Win32::UI::{
     WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId},
 };
 
-use super::hotkey::{Hotkey, Mods};
+use crate::platform::hotkey::{Hotkey, Mods};
 
 const VK_TAB: u16 = 0x09;
 const VK_ESCAPE: u16 = 0x1B;

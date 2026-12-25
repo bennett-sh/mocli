@@ -73,6 +73,16 @@ mod tests {
     use super::{is_picture, read};
     use std::path::Path;
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn describes_files_folders_and_missing_files() {
+        assert!(read("/etc/hostname").modified.is_some() || read("/etc/passwd").modified.is_some());
+        assert!(read("/").is_folder);
+        assert!(!read("/does/not/exist.png").exists);
+        assert!(is_picture(Path::new("a.PNG")) && !is_picture(Path::new("a.txt")));
+    }
+
+    #[cfg(windows)]
     #[test]
     fn describes_programs_folders_and_missing_files() {
         let windows = std::env::var("SystemRoot").unwrap();

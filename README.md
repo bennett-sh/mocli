@@ -4,11 +4,12 @@
 
 # mocli
 
-A super fast & modern clipboard history for Windows. Press `Win+V`: the
-popup opens next to the text you are typing, **without taking focus**, and
-`Enter` pastes. Built in Rust with [gpui-kit](https://gpui-kit.com).
+A super fast & modern clipboard history for Windows and Linux. Press `Win+V`
+(`Meta+V`), pick an entry and `Enter` pastes. On Windows the popup opens next
+to the text you are typing, **without taking focus**. Built in Rust with
+[gpui-kit](https://gpui-kit.com).
 
-[Install](#install) · [Features](#features) · [Use](#use) · [Settings](#settings) · [Privacy](#privacy) · [Develop](#develop)
+[Install](#install) · [Linux](#linux) · [Features](#features) · [Use](#use) · [Settings](#settings) · [Privacy](#privacy) · [Develop](#develop)
 
 <br>
 
@@ -32,6 +33,38 @@ Download from [Releases](https://github.com/bennett-sh/mocli/releases):
 
 Windows 10 2004 or later, 64-bit. The builds are not code signed, so SmartScreen
 asks before the first start.
+
+## Linux
+
+Made for KDE Plasma 6 on Wayland, as on CachyOS. Other Wayland desktops work
+if they have layer-shell and a data control protocol; X11 sessions do not.
+
+Unpack `mocli-<version>-x86_64-linux.tar.gz` and run `./install.sh`, or from the
+repository run `mise run install`. Then start mocli from the launcher.
+
+On the first start the desktop asks twice:
+
+1. **Register the shortcut.** mocli asks for `Meta+V`. Plasma's clipboard widget
+   already uses those keys, so either pick others in the dialog or first free
+   them in System Settings › Keyboard › Shortcuts.
+2. **Allow keyboard input.** Pasting presses the paste keys in your app, which
+   Wayland only allows with your permission (the Remote Desktop portal).
+
+"Start at login" is in the settings. `mocli toggle` opens and closes the popup,
+for desktops without the global shortcuts portal. Optional: `tesseract` and a
+language pack (such as `tesseract-data-eng`) to search text in images.
+
+What differs from Windows, mostly because Wayland keeps apps apart:
+
+- The popup opens in the middle of the screen and takes keyboard focus.
+- Entries have no source program, so there are no ignored programs or paste
+  keys per program. Text is pasted with `Shift+Insert`, which also works in
+  terminals; images and files with `Ctrl+V`.
+- Content marked as a password (KeePassXC, Bitwarden and others) is skipped.
+- Settings are in `~/.config/mocli/config.toml`, the history in
+  `~/.local/share/mocli`.
+- Encryption keeps its key in your keyring (KWallet). There is no TPM support.
+- There is no automatic update; the tray and settings only say one is out.
 
 ## Features
 
@@ -161,7 +194,15 @@ on the Windows account alone; the Privacy settings say which is in use.
 
 ## Develop
 
-Besides Rust and the MSVC build tools, the build needs Perl, to compile OpenSSL
+[mise](https://mise.jdx.dev) pins the Rust version and has the usual tasks:
+`mise run dev`, `build`, `test`, `lint`, `check`, `package` and, on Linux,
+`install`.
+
+On Linux, building needs a C compiler, Perl and these libraries (Arch names):
+`wayland libxkbcommon libxkbcommon-x11 fontconfig freetype2 libxcb`, plus
+`vulkan-icd-loader` and a Vulkan driver to run.
+
+On Windows, besides Rust and the MSVC build tools, the build needs Perl, to compile OpenSSL
 for SQLCipher: [Strawberry Perl](https://strawberryperl.com) works. If another
 Perl comes first on your `PATH`, set `OPENSSL_SRC_PERL` to Strawberry's
 `perl.exe`.

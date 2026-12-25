@@ -13,10 +13,14 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+#[cfg(windows)]
+use crate::config::{FocusMode, Placement};
+#[cfg(target_os = "linux")]
+use crate::platform::hook;
 use crate::{
     config::{
-        Backdrop, CaptureKind, Config, FocusMode, Placement, PopupSize, PrimaryAction, Retention,
-        Sensitive, SharedConfig, ThemeChoice,
+        Backdrop, CaptureKind, Config, PopupSize, PrimaryAction, Retention, Sensitive,
+        SharedConfig, ThemeChoice,
     },
     paths,
     platform::{Event, autostart, hotkey::Hotkey, window},
@@ -25,10 +29,16 @@ use crate::{
 };
 
 const REPOSITORY: &str = "https://github.com/bennett-sh/mocli";
+#[cfg(target_os = "linux")]
+const DATA_LOSS: &str = "You can lose your whole history, pinned entries included. \
+    Its key is kept in your keyring, and is lost if the keyring is reset or deleted, or \
+    you move to another PC or account. Nobody can recover the history then.";
+#[cfg(windows)]
 const DATA_LOSS: &str = "You can lose your whole history, pinned entries included. \
     Its key is tied to this PC and your Windows account, and is lost if the TPM chip is \
     cleared or replaced, Windows is reinstalled, an administrator resets your password, \
     or you move to another PC or account. Nobody can recover the history then.";
+#[cfg(windows)]
 const SHORTCUTS: [&str; 6] = [
     "Win+V",
     "Alt+V",
@@ -151,6 +161,16 @@ fn choice<T: Copy + PartialEq + 'static>(
     )
 }
 
+/// On Linux the desktop owns the shortcut, and has its own way to change it.
+#[cfg(target_os = "linux")]
+fn shortcut(current: Hotkey) -> SettingItem {
+    let keys = hook::trigger().unwrap_or_else(|| "none yet".to_owned());
+    button("Shortcut", "Change…", |_| hook::configure_shortcut()).description(format!(
+        "Bound in System Settings: {keys}. mocli asks for {current}; `mocli toggle` also works."
+    ))
+}
+
+#[cfg(windows)]
 fn shortcut(current: Hotkey) -> SettingItem {
     let mut options: Vec<String> = SHORTCUTS.iter().map(|s| (*s).to_owned()).collect();
     let current = current.to_string();
@@ -175,6 +195,7 @@ fn shortcut(current: Hotkey) -> SettingItem {
     .description("Opens and closes the popup. Other combinations can be set in the config file.")
 }
 
+#[cfg_attr(not(windows), allow(dead_code, reason = "Windows only settings"))]
 /// A text field for a value with its own syntax. The typed text is kept while
 /// it still means what is saved, so separators do not vanish while typing.
 fn text_value<T: PartialEq + 'static>(
@@ -215,6 +236,7 @@ fn text_value<T: PartialEq + 'static>(
     .layout(Axis::Vertical)
 }
 
+#[cfg_attr(not(windows), allow(dead_code, reason = "Windows only settings"))]
 fn list_of(text: &str) -> Option<Vec<String>> {
     Some(
         text.split(',')
@@ -225,8 +247,10 @@ fn list_of(text: &str) -> Option<Vec<String>> {
     )
 }
 
+#[cfg_attr(not(windows), allow(dead_code, reason = "Windows only settings"))]
 type PerApp = std::collections::BTreeMap<String, crate::platform::hotkey::PasteKeys>;
 
+#[cfg_attr(not(windows), allow(dead_code, reason = "Windows only settings"))]
 fn show_pairs(pairs: &PerApp) -> String {
     join(
         pairs.iter().map(|(app, keys)| format!("{app}={keys}")),
@@ -234,6 +258,7 @@ fn show_pairs(pairs: &PerApp) -> String {
     )
 }
 
+#[cfg_attr(not(windows), allow(dead_code, reason = "Windows only settings"))]
 fn join<T: Display>(items: impl Iterator<Item = T>, separator: &str) -> String {
     items
         .map(|item| item.to_string())
@@ -241,6 +266,7 @@ fn join<T: Display>(items: impl Iterator<Item = T>, separator: &str) -> String {
         .join(separator)
 }
 
+#[cfg_attr(not(windows), allow(dead_code, reason = "Windows only settings"))]
 /// `app.exe=Ctrl+Shift+V; other.exe=Shift+Insert`
 fn pairs_of(text: &str) -> Option<PerApp> {
     text.split(';')
@@ -275,63 +301,74 @@ fn open_folder(path: Result<std::path::PathBuf>, cx: &mut App) {
 }
 
 fn general(config: &Config) -> SettingPage {
-    SettingPage::new("General").default_open(true).group(
-        SettingGroup::new().items(vec![
-            shortcut(config.general.hotkey),
-            choice(
-                "Open the popup",
-                &[
-                    (Placement::Caret, "Next to the text cursor"),
-                    (Placement::Centered, "In the middle of the screen"),
-                    (Placement::Cursor, "At the mouse pointer"),
-                ],
-                |c| c.general.placement,
-                |c, v| c.general.placement = v,
+    let mut items = vec![shortcut(config.general.hotkey)];
+    // Wayland places the popup in the middle and gives it focus.
+    #[cfg(windows)]
+    items.extend([
+        choice(
+            "Open the popup",
+            &[
+                (Placement::Caret, "Next to the text cursor"),
+                (Placement::Centered, "In the middle of the screen"),
+                (Placement::Cursor, "At the mouse pointer"),
+            ],
+            |c| c.general.placement,
+            |c, v| c.general.placement = v,
+        ),
+        choice(
+            "Focus",
+            &[
+                (FocusMode::NoActivate, "Stays in your app"),
+                (FocusMode::Activate, "Moves to the popup"),
+            ],
+            |c| c.general.focus_mode,
+            |c, v| c.general.focus_mode = v,
+        )
+        .description(
+            "Move focus to the popup if typing there does not work, as with some input methods.",
+        ),
+    ]);
+    items.extend([
+        choice(
+            "Enter",
+            &[
+                (PrimaryAction::Paste, "Pastes"),
+                (PrimaryAction::Copy, "Copies"),
+            ],
+            |c| c.general.primary_action,
+            |c, v| c.general.primary_action = v,
+        )
+        .description("Ctrl+Enter does the other."),
+        switch(
+            "Move reused entries to the top",
+            |c| c.general.move_to_top_on_reuse,
+            |c, v| c.general.move_to_top_on_reuse = v,
+        ),
+        switch(
+            "Restore the clipboard after pasting",
+            |c| c.general.restore_clipboard_after_paste,
+            |c, v| c.general.restore_clipboard_after_paste = v,
+        ),
+        SettingItem::new(
+            if cfg!(windows) {
+                "Start with Windows"
+            } else {
+                "Start at login"
+            },
+            SettingField::switch(
+                |_| autostart::is_enabled(),
+                |enabled, cx| {
+                    if let Err(error) = autostart::set(enabled) {
+                        tracing::error!(error = format!("{error:#}"), "autostart failed");
+                    }
+                    cx.refresh_windows();
+                },
             ),
-            choice(
-                "Focus",
-                &[
-                    (FocusMode::NoActivate, "Stays in your app"),
-                    (FocusMode::Activate, "Moves to the popup"),
-                ],
-                |c| c.general.focus_mode,
-                |c, v| c.general.focus_mode = v,
-            )
-            .description("Move focus to the popup if typing there does not work, as with some input methods."),
-            choice(
-                "Enter",
-                &[
-                    (PrimaryAction::Paste, "Pastes"),
-                    (PrimaryAction::Copy, "Copies"),
-                ],
-                |c| c.general.primary_action,
-                |c, v| c.general.primary_action = v,
-            )
-            .description("Ctrl+Enter does the other."),
-            switch(
-                "Move reused entries to the top",
-                |c| c.general.move_to_top_on_reuse,
-                |c, v| c.general.move_to_top_on_reuse = v,
-            ),
-            switch(
-                "Restore the clipboard after pasting",
-                |c| c.general.restore_clipboard_after_paste,
-                |c, v| c.general.restore_clipboard_after_paste = v,
-            ),
-            SettingItem::new(
-                "Start with Windows",
-                SettingField::switch(
-                    |_| autostart::is_enabled(),
-                    |enabled, cx| {
-                        if let Err(error) = autostart::set(enabled) {
-                            tracing::error!(error = format!("{error:#}"), "autostart failed");
-                        }
-                        cx.refresh_windows();
-                    },
-                ),
-            ),
-        ]),
-    )
+        ),
+    ]);
+    SettingPage::new("General")
+        .default_open(true)
+        .group(SettingGroup::new().items(items))
 }
 
 fn appearance() -> SettingPage {
@@ -339,7 +376,7 @@ fn appearance() -> SettingPage {
         choice(
             "Theme",
             &[
-                (ThemeChoice::System, "Follow Windows"),
+                (ThemeChoice::System, "Follow the system"),
                 (ThemeChoice::Light, "Light"),
                 (ThemeChoice::Dark, "Dark"),
             ],
@@ -410,7 +447,11 @@ fn history(config: &Config) -> SettingPage {
                 |c| c.history.ocr_images,
                 |c, v| c.history.ocr_images = v,
             )
-            .description("Reads copied images with the text recognition built into Windows."),
+            .description(if cfg!(windows) {
+                "Reads copied images with the text recognition built into Windows."
+            } else {
+                "Reads copied images with Tesseract, if it is installed."
+            }),
             switch(
                 "Link previews",
                 |c| c.previews.fetch_links,
@@ -491,9 +532,10 @@ fn clear_history() -> SettingItem {
 fn encryption(protector: Option<Protector>) -> SettingItem {
     let now = match protector {
         Some(Protector::Tpm) => "The history is encrypted with a key held by this PC's TPM chip.",
-        Some(Protector::Account) => {
+        Some(Protector::Account) if cfg!(windows) => {
             "The history is encrypted with your Windows account's key; no TPM was usable."
         }
+        Some(Protector::Account) => "The history is encrypted with a key from your keyring.",
         None => "The history is not encrypted.",
     };
     SettingItem::new(
@@ -538,7 +580,7 @@ fn confirm_encryption(window: &mut Window, cx: &mut App) {
 }
 
 fn privacy(protector: Option<Protector>) -> SettingPage {
-    SettingPage::new("Privacy").group(SettingGroup::new().items(vec![
+    let mut items = vec![
         encryption(protector),
         switch(
             "Pause capture",
@@ -559,16 +601,19 @@ fn privacy(protector: Option<Protector>) -> SettingPage {
             },
         )
         .description("Card numbers, private keys and access tokens."),
-        text_value(
-            "ignore_apps",
-            "Ignored programs (comma separated)",
-            |c| c.privacy.ignore_apps.join(", "),
-            list_of,
-            |c| c.privacy.ignore_apps.clone(),
-            |c, v| c.privacy.ignore_apps = v,
-        ),
-        clear_history(),
-    ]))
+    ];
+    // Wayland does not say which program a copy came from.
+    #[cfg(windows)]
+    items.push(text_value(
+        "ignore_apps",
+        "Ignored programs (comma separated)",
+        |c| c.privacy.ignore_apps.join(", "),
+        list_of,
+        |c| c.privacy.ignore_apps.clone(),
+        |c, v| c.privacy.ignore_apps = v,
+    ));
+    items.push(clear_history());
+    SettingPage::new("Privacy").group(SettingGroup::new().items(items))
 }
 
 fn shortcuts() -> SettingPage {
@@ -596,28 +641,28 @@ fn shortcuts() -> SettingPage {
             }),
         )
     });
-    SettingPage::new("Shortcuts")
-        .group(
-            SettingGroup::new()
-                .title("In the popup")
-                .description("Add your own under [keys] in the config file.")
-                .items(reference.collect::<Vec<_>>()),
-        )
-        .group(
-            SettingGroup::new().title("Pasting").item(
-                text_value(
-                    "per_app",
-                    "Programs that paste with other keys",
-                    |c| show_pairs(&c.paste.per_app),
-                    pairs_of,
-                    |c| c.paste.per_app.clone(),
-                    |c, v| c.paste.per_app = v,
-                )
-                .description(
-                    "For example: mintty.exe=Shift+Insert; WindowsTerminal.exe=Ctrl+Shift+V",
-                ),
-            ),
-        )
+    let page = SettingPage::new("Shortcuts").group(
+        SettingGroup::new()
+            .title("In the popup")
+            .description("Add your own under [keys] in the config file.")
+            .items(reference.collect::<Vec<_>>()),
+    );
+    // Which keys paste depends on the program, which Wayland does not tell.
+    #[cfg(windows)]
+    let page = page.group(
+        SettingGroup::new().title("Pasting").item(
+            text_value(
+                "per_app",
+                "Programs that paste with other keys",
+                |c| show_pairs(&c.paste.per_app),
+                pairs_of,
+                |c| c.paste.per_app.clone(),
+                |c, v| c.paste.per_app = v,
+            )
+            .description("For example: mintty.exe=Shift+Insert; WindowsTerminal.exe=Ctrl+Shift+V"),
+        ),
+    );
+    page
 }
 
 fn advanced() -> SettingPage {
@@ -678,7 +723,11 @@ fn about(config: &Config) -> SettingPage {
     SettingPage::new("About").group(
         SettingGroup::new()
             .title(concat!("mocli ", env!("CARGO_PKG_VERSION")))
-            .description("A clipboard history for Windows.")
+            .description(if cfg!(windows) {
+                "A clipboard history for Windows."
+            } else {
+                "A clipboard history for Linux."
+            })
             .items(vec![
                 switch(
                     "Check for updates",

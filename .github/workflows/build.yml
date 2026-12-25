@@ -1,7 +1,7 @@
 name: Build
 
-# Reusable: builds the release binary, the portable zip and the installer, and uploads
-# them as workflow artifacts. Called by ci.yml and release.yml.
+# Reusable: builds the release binaries, the portable zip, the installer and the
+# Linux tarball, and uploads them as workflow artifacts. Called by ci.yml and release.yml.
 on:
   workflow_call:
     outputs:
@@ -45,5 +45,30 @@ jobs:
         with:
           name: mocli-installer
           path: dist/mocli-*-setup.exe
+          compression-level: 0
+          if-no-files-found: error
+
+  linux:
+    name: release build, Linux tarball
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libfontconfig1-dev libfreetype-dev libxcb1-dev libx11-xcb-dev
+
+      - name: Release build and tarball
+        run: sh scripts/package-linux.sh
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mocli-linux
+          path: dist/mocli-*-linux.tar.gz
           compression-level: 0
           if-no-files-found: error

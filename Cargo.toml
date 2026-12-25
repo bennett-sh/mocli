@@ -2,7 +2,7 @@
 name = "mocli"
 version = "1.0.0"
 edition = "2024"
-description = "A clipboard history for Windows"
+description = "A clipboard history for Windows and Linux"
 repository = "https://github.com/bennett-sh/mocli"
 publish = false
 
@@ -41,11 +41,13 @@ toml_edit = "0.25"
 tracing = "0.1"
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-tray-icon = { version = "0.27", default-features = false }
 ureq = "3"
 url = "2"
 
-[dependencies.windows]
+[target.'cfg(windows)'.dependencies]
+tray-icon = { version = "0.27", default-features = false }
+
+[target.'cfg(windows)'.dependencies.windows]
 version = "0.62"
 features = [
     "Foundation",
@@ -73,6 +75,28 @@ features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ]
+
+# The portals, the clipboard protocols, the tray and the keyring.
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.13", default-features = false, features = [
+    "async-io",
+    "global_shortcuts",
+    "remote_desktop",
+    "screencast",
+] }
+calloop = "0.14"
+calloop-wayland-source = "0.4"
+futures-lite = "2"
+ksni = { version = "0.4", default-features = false, features = [
+    "blocking",
+    "zruntime",
+] }
+rustix = { version = "1", features = ["event", "fs", "pipe"] }
+secret-service = { version = "6", features = ["crypto-rust"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+zbus = "5"
 
 [dev-dependencies]
 # The version gpui-kit uses, with its headless test platform. Enabling
