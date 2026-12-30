@@ -242,6 +242,41 @@ mod tests {
         ui::when,
     };
 
+    #[cfg(windows)]
+    #[test]
+    fn persian_letters_run_right_to_left_in_a_mixed_title() -> anyhow::Result<()> {
+        use gpui_kit::{Font, FontRun, platform, px};
+
+        // The headless platform uses a no-op text system instead of DirectWrite.
+        let platform = platform::current_platform(false);
+        let system = platform.text_system();
+        let font_id = system.font_id(&Font {
+            family: "Segoe UI".into(),
+            ..Default::default()
+        })?;
+        let title = "A فارسی B";
+        let run = FontRun {
+            font_id,
+            len: title.len(),
+        };
+        let layout = system.layout_line(title, px(16.), &[run]);
+        let x = |letter: char| {
+            let index = title.find(letter).unwrap();
+            layout
+                .runs
+                .iter()
+                .flat_map(|run| &run.glyphs)
+                .find(|glyph| glyph.index == index)
+                .unwrap()
+                .position
+                .x
+        };
+        assert!(x('A') < x('ی'));
+        assert!(x('ی') < x('ف'));
+        assert!(x('ف') < x('B'));
+        Ok(())
+    }
+
     fn entry(id: i64, pinned: bool, last_copied: i64) -> Summary {
         Summary {
             id,
