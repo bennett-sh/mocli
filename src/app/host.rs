@@ -22,25 +22,29 @@ struct Surface {
 }
 
 impl Surface {
-    fn open(
+    async fn open(
         config: &Config,
         store: SharedStore,
         events: Sender<Event>,
         options: WindowOptions,
-        cx: &mut App,
+        cx: &mut AsyncApp,
     ) -> Result<Self> {
-        let mut view = None;
-        let window = cx.open_window(options, |window, cx| {
-            let popup = cx.new(|cx| Popup::new(store, config, events.clone(), window, cx));
-            #[cfg(target_os = "linux")]
-            linux::dismiss_when_left(&popup, events, window, cx);
-            view = Some(popup.clone());
-            // The popup paints its own translucent background over the backdrop.
-            cx.new(|cx| Root::new(popup, window, cx).bg(transparent_black()))
-        })?;
+        let config = config.clone();
+        let window = cx
+            .open_window(options, move |window, cx| {
+                let popup = cx.new(|cx| Popup::new(store, &config, events.clone(), window, cx));
+                #[cfg(target_os = "linux")]
+                linux::dismiss_when_left(&popup, events, window, cx);
+                // The popup paints its own translucent background over the backdrop.
+                cx.new(|cx| Root::new(popup, window, cx).bg(transparent_black()))
+            })
+            .await?;
+        let view = window
+            .read_with(cx, |root, _| root.view().clone().downcast::<Popup>().ok())?
+            .context("the popup view was not built")?;
         Ok(Self {
             window: window.into(),
-            view: view.context("the popup view was not built")?,
+            view,
         })
     }
 
@@ -89,19 +93,19 @@ mod win {
 
     impl Host {
         /// Creates the popup hidden; it is reused every time it opens.
-        pub fn new(
+        pub async fn new(
             config: &Config,
             takes_focus: bool,
             store: SharedStore,
             events: Sender<Event>,
-            cx: &mut App,
+            cx: &mut AsyncApp,
         ) -> Result<Self> {
             let options = WindowOptions {
                 focus: false,
                 show: false,
-                ..options(config, cx)
+                ..cx.update(|cx| options(config, cx))
             };
-            let surface = Surface::open(config, store, events, options, cx)?;
+            let surface = Surface::open(config, store, events, options, cx).await?;
             let popup = surface
                 .window
                 .update(cx, |_, window, _| PopupWindow::of(window, takes_focus))??;
@@ -122,7 +126,7 @@ mod win {
             self.popup.handle()
         }
 
-        pub fn show(
+        pub async fn show(
             &mut self,
             config: &Config,
             anchor: Option<RECT>,
@@ -171,12 +175,12 @@ mod linux {
     }
 
     impl Host {
-        pub fn new(
+        pub async fn new(
             _config: &Config,
             _takes_focus: bool,
             store: SharedStore,
             events: Sender<Event>,
-            _cx: &mut App,
+            _cx: &mut AsyncApp,
         ) -> Result<Self> {
             Ok(Self {
                 surface: None,
@@ -198,31 +202,31 @@ mod linux {
             platform::foreground()
         }
 
-        pub fn show(
+        pub async fn show(
             &mut self,
             config: &Config,
             _anchor: Option<platform::Anchor>,
             cx: &mut AsyncApp,
         ) -> Result<()> {
             self.hide(false, cx)?;
-            let surface = cx.update(|cx| {
-                let options = WindowOptions {
-                    focus: true,
-                    show: true,
-                    app_id: Some(desktop::APP_ID.into()),
-                    // Anchored to no edge, so the compositor centers it.
-                    kind: WindowKind::LayerShell(LayerShellOptions {
-                        namespace: "mocli".into(),
-                        layer: Layer::Overlay,
-                        anchor: Anchor::empty(),
-                        keyboard_interactivity: KeyboardInteractivity::OnDemand,
-                        ..Default::default()
-                    }),
-                    ..options(config, cx)
-                };
+            let options = WindowOptions {
+                focus: true,
+                show: true,
+                app_id: Some(desktop::APP_ID.into()),
+                // Anchored to no edge, so the compositor centers it.
+                kind: WindowKind::LayerShell(LayerShellOptions {
+                    namespace: "mocli".into(),
+                    layer: Layer::Overlay,
+                    anchor: Anchor::empty(),
+                    keyboard_interactivity: KeyboardInteractivity::OnDemand,
+                    ..Default::default()
+                }),
+                ..cx.update(|cx| options(config, cx))
+            };
+            let surface =
                 Surface::open(config, self.store.clone(), self.events.clone(), options, cx)
-                    .context("could not open the popup; it needs a compositor with layer-shell")
-            })?;
+                    .await
+                    .context("could not open the popup; it needs a compositor with layer-shell")?;
             surface.update(cx, |view, window, cx| view.reset(window, cx))?;
             self.surface = Some(surface);
             Ok(())

@@ -786,17 +786,17 @@ impl SettingsWindow {
         Self(None)
     }
 
-    pub fn open(&mut self, cx: &mut AsyncApp) -> Result<()> {
+    pub async fn open(&mut self, cx: &mut AsyncApp) -> Result<()> {
         // Fails if the window was closed, and a new one is opened.
         if let Some(window) = self.0
             && window::bring_forward(&window, cx).is_ok()
         {
             return Ok(());
         }
-        let window = cx.update(|cx| {
+        let options = cx.update(|cx| {
             cx.global_mut::<SettingsContext>().confirm_clear = false;
             let bounds = WindowBounds::centered(None, size(px(920.), px(640.)), cx);
-            let options = WindowOptions {
+            WindowOptions {
                 window_bounds: Some(bounds),
                 titlebar: Some(TitlebarOptions {
                     title: Some("mocli Settings".into()),
@@ -804,12 +804,14 @@ impl SettingsWindow {
                 }),
                 window_min_size: Some(size(px(640.), px(420.))),
                 ..Default::default()
-            };
-            cx.open_window(options, |window, cx| {
+            }
+        });
+        let window = cx
+            .open_window(options, |window, cx| {
                 let view = cx.new(|_| SettingsView);
                 cx.new(|cx| Root::new(view, window, cx))
             })
-        })?;
+            .await?;
         let window = AnyWindowHandle::from(window);
         self.0 = Some(window);
         window::bring_forward(&window, cx)

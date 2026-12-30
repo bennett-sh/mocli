@@ -21,7 +21,7 @@ blake3 = "1"
 chacha20poly1305 = "0.11.0"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 getrandom = "0.4.3"
-gpui-kit = { version = "0.11.0", features = ["syntect"] }
+gpui-kit = { version = "0.13.0", features = ["syntect"] }
 image = { version = "0.25", default-features = false, features = [
     "bmp",
     "gif",
@@ -99,6 +99,5 @@ wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 zbus = "5"
 
 [dev-dependencies]
-# The version gpui-kit uses, with its headless test platform. Enabling
-# `test-support` through gpui-kit does not resolve with its current backends.
-gpui = { package = "gpui-pre", version = "=0.3.14", features = ["test-support"] }
+# Use the same GPUI version as gpui-kit for its headless test platform.
+gpui = { package = "gpui-pre", version = "=0.3.16", features = ["test-support"] }

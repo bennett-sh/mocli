@@ -87,10 +87,13 @@ pub fn run(config: SharedConfig) -> Result<()> {
             apply_theme(initial.appearance.theme, false, cx);
             popup::bind_keys(&initial.keys, cx);
 
-            if let Err(error) = start(config, store, locator, events, incoming, cx) {
-                tracing::error!(error = format!("{error:#}"), "startup failed");
-                cx.quit();
-            }
+            cx.spawn(async move |cx| {
+                if let Err(error) = start(config, store, locator, events, incoming, cx).await {
+                    tracing::error!(error = format!("{error:#}"), "startup failed");
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
         });
     store::remove_opened(&directory);
     Ok(())
@@ -170,7 +173,7 @@ struct Controller {
 }
 
 impl Controller {
-    fn show(&mut self, cx: &mut AsyncApp) -> Result<()> {
+    async fn show(&mut self, cx: &mut AsyncApp) -> Result<()> {
         // First, so keys typed while the popup appears are not lost.
         hook::open();
         // Asked before the popup shows and perhaps takes focus.
@@ -183,7 +186,7 @@ impl Controller {
         ingest::prune(&self.store, &self.applied.history);
         // Also picks up a system theme that changed since the last time.
         self.load_theme(self.applied.appearance.backdrop == Backdrop::Acrylic, cx);
-        self.popup.show(&self.applied, anchor, cx)?;
+        self.popup.show(&self.applied, anchor, cx).await?;
         self.visible = true;
         tracing::info!("popup shown");
         Ok(())
@@ -345,7 +348,7 @@ impl Controller {
     /// Returns whether the app should keep running.
     async fn handle(&mut self, event: Event, cx: &mut AsyncApp) -> Result<bool> {
         match event {
-            Event::Show => self.show(cx)?,
+            Event::Show => self.show(cx).await?,
             Event::Hide => self.hide(true, cx)?,
             Event::Dismiss => self.hide(false, cx)?,
             Event::Key(keystroke) if self.visible => self.popup.keystroke(keystroke, cx)?,
@@ -402,7 +405,7 @@ impl Controller {
             Event::ConfigChanged => self.apply_config(cx)?,
             Event::OpenSettings => {
                 self.hide(false, cx)?;
-                self.settings.open(cx)?;
+                self.settings.open(cx).await?;
             }
             Event::OpenConfig => shell::edit_text_file(self.config.path())?,
             Event::UpdateChecked => {
@@ -424,19 +427,21 @@ impl Controller {
     }
 }
 
-fn start(
+async fn start(
     config: SharedConfig,
     store: SharedStore,
     locator: caret::Locator,
     events: Sender<Event>,
     incoming: Receiver<Event>,
-    cx: &mut App,
+    cx: &mut AsyncApp,
 ) -> Result<()> {
     let applied = config.get();
     let tray = tray::create(events.clone()).context("failed to create the tray icon")?;
     tray.set_paused(applied.privacy.private_mode);
-    let settings = SettingsWindow::new(config.clone(), store.clone(), events.clone(), cx);
-    let popup = Host::new(&applied, takes_focus(&applied), store.clone(), events, cx)?;
+    let settings =
+        cx.update(|cx| SettingsWindow::new(config.clone(), store.clone(), events.clone(), cx));
+    let popup = Host::new(&applied, takes_focus(&applied), store.clone(), events, cx).await?;
+    popup.prepare().context("could not prepare the popup")?;
     let mut controller = Controller {
         popup,
         store,
@@ -449,29 +454,20 @@ fn start(
         acrylic_theme: false,
     };
 
-    cx.spawn(async move |cx| {
-        if let Err(error) = controller.popup.prepare() {
-            tracing::error!(error = format!("{error:#}"), "could not prepare the popup");
-            cx.update(|cx| cx.quit());
-            return;
-        }
-        tracing::info!("ready");
+    tracing::info!("ready");
 
-        while let Ok(event) = incoming.recv().await {
-            match controller.handle(event, cx).await {
-                Ok(true) => {}
-                Ok(false) => break,
-                Err(error) => {
-                    tracing::error!(error = format!("{error:#}"), "event failed");
-                    // Never keep the keyboard captured for a broken popup.
-                    if !controller.visible {
-                        hook::close();
-                    }
+    while let Ok(event) = incoming.recv().await {
+        match controller.handle(event, cx).await {
+            Ok(true) => {}
+            Ok(false) => break,
+            Err(error) => {
+                tracing::error!(error = format!("{error:#}"), "event failed");
+                // Never keep the keyboard captured for a broken popup.
+                if !controller.visible {
+                    hook::close();
                 }
             }
         }
-    })
-    .detach();
-
+    }
     Ok(())
 }
